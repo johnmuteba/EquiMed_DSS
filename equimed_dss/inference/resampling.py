@@ -344,6 +344,20 @@ def bootstrap_ci(
             idx = rng.integers(0, n, size=n)
             boots.append(statistic([data[i] for i in idx]))
         method = "bootstrap"
+    # A statistic can be undefined in some resamples (a zero denominator, say);
+    # one NaN would otherwise turn the whole interval into NaN.
+    kept = [b for b in boots if np.isfinite(b)]
+    n_failed = len(boots) - len(kept)
+    if n_failed and len(kept) < 2:
+        raise ValueError("too few finite bootstrap replicates to form an interval")
+    if n_failed > 0.05 * n_boot:
+        warnings.warn(
+            f"{n_failed} of {n_boot} bootstrap replicates gave an undefined statistic "
+            "and were dropped; the interval may be unreliable.",
+            UserWarning,
+            stacklevel=2,
+        )
+    boots = kept
     a = (1 - conf) / 2
     lo, hi = np.percentile(boots, [100 * a, 100 * (1 - a)])
     return InferenceResult(
@@ -356,6 +370,7 @@ def bootstrap_ci(
         se=float(np.std(boots, ddof=1)),
         n_boot=n_boot,
         n_clusters=n_clusters,
+        n_failed=n_failed or None,
     )
 
 

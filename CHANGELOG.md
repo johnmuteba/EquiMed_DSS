@@ -43,6 +43,18 @@ p-values.
   "Undefined" for constant scores, instead of NaN with a verdict such as "Poor".
 - `StatisticalPowerAnalysis.calculate_sample_size` accepts the documented
   `alternative="one-sided"`.
+- `DemographicProcessor.filter_dataframe_by_demographics` raises for a column that
+  is not in the data; a misspelled column used to return unfiltered rows.
+- `plot_her_heatmap` leaves missing groups blank (they were drawn as 0), shows
+  groups missing from the first corpus, and accepts `calculate_her` results.
+- `plot_control_chart` takes `center`, so a chart with baseline limits can show the
+  baseline mean.
+- `plot_figure4_temporal_robustness` no longer labels a score "Deployment Ready".
+- `mediation_effects_table` includes the interval of the direct effect.
+- `bootstrap_ci` drops and counts resamples with an undefined statistic instead of
+  returning a NaN interval.
+- Docstring examples in `sample_data` use classes that exist, and CI installs the
+  built wheel on Python 3.8.
 
 ## [1.10.0] - 2026-10-08
 

@@ -2,6 +2,11 @@
 
 import warnings
 
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -28,9 +33,12 @@ from equimed_dss.domain5 import (
     UncertaintyQuantificationGap,
     WeightedClinicalHarmAdjustedFairnessGap,
 )
-from equimed_dss.inference import permutation_gap_test
+from equimed_dss.inference import bootstrap_ci, permutation_gap_test
+from equimed_dss.reporting import mediation_effects_table
 from equimed_dss.statistics.reliability_stats import ReliabilityAnalysis
+from equimed_dss.utils.data_formatters import DemographicProcessor
 from equimed_dss.utils.dataset import EquiMedDataset
+from equimed_dss.utils.visualization import plot_control_chart, plot_her_heatmap
 
 
 # --- permutation tests for between-group gaps --------------------------------
@@ -328,3 +336,46 @@ def test_no_warnings_from_the_new_tests_on_ordinary_data():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _gap_results(shift=True)
+
+
+# --- final checks before release ----------------------------------------------
+def test_filter_on_unknown_column_raises():
+    df = pd.DataFrame({"race": ["White", "Black"]})
+    with pytest.raises(ValueError, match="Race"):
+        DemographicProcessor().filter_dataframe_by_demographics(df, {"Race": "Black"})
+
+
+def test_her_heatmap_leaves_missing_groups_blank():
+    her = HierarchicalEquityRatio()
+    fig = plot_her_heatmap(
+        {
+            "one": her.calculate_her({"White": 0.8, "Black": 0.6}),
+            "two": {"White": 1.0, "Asian": 0.9},
+        }
+    )
+    shown = np.ma.filled(fig.axes[0].images[0].get_array().astype(float), np.nan)
+    np.testing.assert_allclose(shown, [[1.0, 0.75, np.nan], [1.0, np.nan, 0.9]])
+    plt.close(fig)
+
+
+def test_control_chart_center_line():
+    fig = plot_control_chart([1.0, 1.0, 4.0], 2.0, 0.0, center=1.0)
+    assert fig.axes[0].lines[1].get_ydata()[0] == 1.0
+    plt.close(fig)
+
+
+def test_mediation_table_has_the_direct_interval():
+    table = mediation_effects_table(
+        {"direct_effect": 0.2, "direct_ci_lower": 0.1, "direct_ci_upper": 0.3}
+    )
+    row = table.set_index("effect").loc["direct"]
+    assert (row["ci_lower"], row["ci_upper"]) == (0.1, 0.3)
+
+
+def test_bootstrap_ci_drops_undefined_replicates():
+    def ratio(s):
+        return 1.0 / np.sum(s) if np.sum(s) else np.nan
+
+    with pytest.warns(UserWarning, match="undefined statistic"):
+        r = bootstrap_ci([0.0, 0.0, 1.0], ratio, n_boot=200, random_state=0)
+    assert np.isfinite([r.ci_lower, r.ci_upper]).all() and r.n_failed > 0

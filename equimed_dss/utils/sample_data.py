@@ -110,9 +110,9 @@ class SampleDataGenerator:
         Example:
             >>> generator = SampleDataGenerator(random_state=42)
             >>> predictions, actuals = generator.generate_calibration_data(n_samples=1000)
-            >>> from equimed_dss.domain1 import ExpectedCalibrationScore
-            >>> ecs = ExpectedCalibrationScore()
-            >>> result = ecs.calculate_ecs(predictions, actuals)
+            >>> from equimed_dss.domain5 import IntersectionalCalibrationError
+            >>> ice = IntersectionalCalibrationError()
+            >>> result = ice.calculate_ice(["all"] * 1000, predictions, actuals)
         """
         predictions = self.rng.uniform(0.1, 0.9, n_samples)
 
@@ -133,7 +133,8 @@ class SampleDataGenerator:
         Args:
             n_subjects: Number of subjects being rated
             n_raters: Number of raters
-            agreement_level: Expected ICC (0-1)
+            agreement_level: Agreement between raters (0-1); higher means less
+                rater noise. It is not the expected ICC.
 
         Returns:
             2D array of shape (n_subjects, n_raters)
@@ -141,9 +142,8 @@ class SampleDataGenerator:
         Example:
             >>> generator = SampleDataGenerator(random_state=42)
             >>> ratings = generator.generate_reliability_data(n_subjects=30, n_raters=4)
-            >>> from equimed_dss.domain1 import IntraclassCorrelationCoefficient
-            >>> icc = IntraclassCorrelationCoefficient()
-            >>> result = icc.calculate_icc(ratings)
+            >>> from equimed_dss.domain1 import InterRaterReliability
+            >>> result = InterRaterReliability().calculate_icc_2_1(ratings)
         """
         # True scores
         true_scores = self.rng.normal(50, 10, n_subjects)
@@ -370,7 +370,8 @@ class SampleDataGenerator:
             >>> logs = generator.generate_audit_logs(n_logs=50)
             >>> from equimed_dss.domain3 import AuditTraceabilityScore
             >>> ats = AuditTraceabilityScore()
-            >>> result = ats.calculate_ats(logs)
+            >>> n_complete = sum(all(log.values()) for log in logs)
+            >>> result = ats.calculate_ats(n_complete, len(logs))
         """
         logs = []
         fields = ["timestamp", "user", "action", "details"]

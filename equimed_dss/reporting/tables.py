@@ -74,7 +74,15 @@ def mediation_effects_table(
     outside = not in_range
 
     rows = [
-        ("direct", mediation_result.get("direct_effect"), None, None, None, False, ""),
+        (
+            "direct",
+            mediation_result.get("direct_effect"),
+            mediation_result.get("direct_ci_lower"),
+            mediation_result.get("direct_ci_upper"),
+            None,
+            False,
+            "",
+        ),
         (
             "indirect",
             mediation_result.get("indirect_effect"),

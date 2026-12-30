@@ -398,18 +398,22 @@ class DemographicProcessor:
         Returns:
             Filtered DataFrame
 
+        Raises:
+            ValueError: if a filter column is not in the data (up to 1.10.0 it was
+                skipped, so a misspelled column returned unfiltered rows).
+
         Example:
             >>> processor = DemographicProcessor()
             >>> filtered = processor.filter_dataframe_by_demographics(
             ...     df, {"race": "White", "gender": ["Male", "Female"]}
             ... )
         """
+        absent = [column for column in filters if column not in df.columns]
+        if absent:
+            raise ValueError(f"filter columns not found in the data: {absent}")
         result = df.copy()
 
         for column, values in filters.items():
-            if column not in result.columns:
-                continue
-
             if isinstance(values, str):
                 result = result[result[column] == values]
             elif isinstance(values, list):

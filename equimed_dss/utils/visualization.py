@@ -105,14 +105,20 @@ def plot_her_heatmap(
     title: str = "HER Heatmap",
     save_path: Optional[str] = None,
 ):
-    """Plot HER scores as a heatmap."""
-    groups = list(next(iter(her_scores.values())).keys())
+    """Plot HER scores as a heatmap.
+
+    ``her_scores`` maps corpus -> {group: HER}; the results of
+    ``calculate_her`` can be passed directly. A group with no score in a corpus
+    is left blank (up to 1.10.0 it was drawn as 0, the worst possible value).
+    """
+    groups = list(dict.fromkeys(g for row in her_scores.values() for g in row))
     corpora = list(her_scores.keys())
 
-    matrix = np.zeros((len(corpora), len(groups)))
+    matrix = np.full((len(corpora), len(groups)), np.nan)
     for i, corpus in enumerate(corpora):
         for j, group in enumerate(groups):
-            matrix[i, j] = her_scores[corpus].get(group, 0)
+            value = her_scores[corpus].get(group, np.nan)
+            matrix[i, j] = value["score"] if isinstance(value, dict) else value
 
     fig = plt.figure(figsize=(10, 6))
     plt.imshow(matrix, cmap="RdYlGn", vmin=0.5, vmax=1.5, aspect="auto")
@@ -133,11 +139,18 @@ def plot_control_chart(
     lcl: float,
     title: str = "Control Chart",
     save_path: Optional[str] = None,
+    center: Optional[float] = None,
 ):
-    """Plot process control chart."""
+    """Plot process control chart.
+
+    ``center`` is the centre line; pass ``result["mean_pdi"]`` when the limits
+    come from a baseline (``baseline_n``). The default is the mean of ``data``.
+    """
     fig = plt.figure(figsize=(10, 5))
     plt.plot(data, marker="o")
-    plt.axhline(np.mean(data), color="green", linestyle="-")
+    plt.axhline(
+        np.mean(data) if center is None else center, color="green", linestyle="-"
+    )
     plt.axhline(ucl, color="red", linestyle="--")
     plt.axhline(lcl, color="red", linestyle="--")
     plt.title(title)
@@ -591,7 +604,7 @@ def plot_figure4_temporal_robustness(
     )
     ax2.grid(True, alpha=0.3, axis="x")
 
-    # Panel C: Robustness Certification
+    # Panel C: Observed agreement under perturbation
     ax3 = fig.add_subplot(gs[0, 2])
     robustness = analysis_data["robustness"]
 
@@ -605,18 +618,22 @@ def plot_figure4_temporal_robustness(
         linewidth=3,
         markersize=8,
         color="steelblue",
-        label="RCS Score",
+        label="Agreement",
     )
     ax3.fill_between(perturbation_levels, 0, rcs_scores, alpha=0.2, color="steelblue")
     ax3.axhline(
-        0.8, color="green", linestyle="--", linewidth=2, label="Deployment Ready (>0.8)"
+        0.8, color="green", linestyle="--", linewidth=2, label="High agreement (>0.8)"
     )
     ax3.axhline(
-        0.6, color="orange", linestyle="--", linewidth=2, label="Caution (0.6-0.8)"
+        0.6,
+        color="orange",
+        linestyle="--",
+        linewidth=2,
+        label="Moderate agreement (>0.6)",
     )
 
     ax3.set_xlabel("Perturbation Level (ε)", fontsize=12)
-    ax3.set_ylabel("Robustness Certification Score (RCS)", fontsize=12)
+    ax3.set_ylabel("Observed perturbation agreement", fontsize=12)
     ax3.set_title("C. Robustness Under Perturbations", fontsize=14, fontweight="bold")
     ax3.legend()
     ax3.grid(True, alpha=0.3)
