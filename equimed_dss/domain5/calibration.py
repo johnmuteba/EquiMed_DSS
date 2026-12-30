@@ -51,8 +51,18 @@ class IntersectionalCalibrationError:
 
         Returns:
             Dict with ice, delta_ice, ece_by_group, n_by_group, n_groups, and
-            interpretation, plus a 95% bootstrap CI for ICE that resamples within
-            each group.
+            interpretation, plus:
+
+            - a 95% bias-adjusted bootstrap CI for ICE, resampling within groups,
+              and ``ice_bias_corrected``. In small or nearly calibrated samples
+              the interval can still miss a true ICE close to 0;
+            - ``p_value_calibration``, the test that the probabilities are
+              calibrated, with ``ice_null_mean``, the ICE that noise alone gives a
+              calibrated model here. It assumes the inputs are event
+              probabilities and the records independent;
+            - ``delta_ice_p_value`` (group labels shuffled) and
+              ``delta_ice_null_mean`` for the gap between groups. A small p-value
+              can also reflect different risk profiles across groups.
 
         Raises:
             ValueError: for mismatched lengths, empty input, probabilities that
@@ -78,30 +88,26 @@ class IntersectionalCalibrationError:
 
         edges = np.linspace(0.0, 1.0, n_bins + 1)
 
-        def _ice_from(gv, cv, yv) -> float:
-            """Population-weighted ICE over intersectional groups."""
-            ebg = {}
-            szs = {}
-            for grp in np.unique(gv):
-                mask = gv == grp
-                c = cv[mask]
-                y = yv[mask]
-                n = len(c)
-                szs[str(grp)] = n
-                ece = 0.0
-                for b in range(n_bins):
-                    lo, hi = edges[b], edges[b + 1]
-                    inbin = (c > lo) & (c <= hi) if b > 0 else (c >= lo) & (c <= hi)
-                    if inbin.sum() == 0:
-                        continue
-                    ece += (inbin.sum() / n) * abs(
-                        float(y[inbin].mean()) - float(c[inbin].mean())
-                    )
-                ebg[str(grp)] = float(ece)
-            tot = sum(szs.values())
-            return float(sum(szs[k] / tot * ebg[k] for k in ebg)), ebg
+        labels, code = np.unique(g, return_inverse=True)
+        n_groups = len(labels)
+        # Bin b holds probabilities in (edge_b, edge_b+1]; the first includes 0.
+        bin_of = np.clip(np.searchsorted(edges, conf, side="left") - 1, 0, n_bins - 1)
 
-        ice, ece_by_group = _ice_from(g, conf, corr)
+        def _ece(group_code, bins, cv, yv) -> np.ndarray:
+            """Binned ECE of every group."""
+            cell = group_code * n_bins + bins
+            diff = np.bincount(cell, weights=yv - cv, minlength=n_groups * n_bins)
+            gap = np.abs(diff.reshape(n_groups, n_bins)).sum(axis=1)
+            return gap / np.bincount(group_code, minlength=n_groups)
+
+        weights = np.bincount(code, minlength=n_groups) / len(g)
+
+        def _ice(ece) -> float:
+            return float(np.sum(weights * ece))
+
+        ece = _ece(code, bin_of, conf, corr)
+        ice = _ice(ece)
+        ece_by_group = {str(lab): float(e) for lab, e in zip(labels, ece)}
         sizes = {str(grp): int((g == grp).sum()) for grp in np.unique(g)}
         vals = list(ece_by_group.values())
         delta_ice = float(max(vals) - min(vals)) if len(vals) > 1 else 0.0
@@ -127,20 +133,64 @@ class IntersectionalCalibrationError:
             ),
         }
 
-        # Percentile bootstrap that resamples (probability, outcome) pairs within
-        # each group, so group sizes, and hence the ICE weights, stay fixed.
-        # (Up to 1.9.5 samples were pooled across groups.)
+        # Resample (probability, outcome) pairs within each group, so group sizes,
+        # and hence the ICE weights, stay fixed. ICE averages absolute values, so
+        # noise pushes it up, and each replicate adds that noise a second time: up
+        # to 1.10.0 the raw percentiles were returned and often lay above the
+        # estimate itself. The estimated bias is now removed from both ends, and
+        # removed once more from the lower end, where the true ICE can be.
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
 
+        p_calibration = None
         if len(g) >= 2:
-            strata = {str(grp): np.flatnonzero(g == grp) for grp in np.unique(g)}
+            strata = {
+                str(lab): np.flatnonzero(code == k) for k, lab in enumerate(labels)
+            }
+            replicates = []
 
             def _ice_boot(smp):
                 idx = np.concatenate(list(smp.values()))
-                return _ice_from(g[idx], conf[idx], corr[idx])[0]
+                value = _ice(_ece(code[idx], bin_of[idx], conf[idx], corr[idx]))
+                replicates.append(value)
+                return value
 
             ci = stratified_bootstrap_ci(strata, _ice_boot, n_boot=1000, random_state=0)
-            out["ci_lower"] = ci.ci_lower
-            out["ci_upper"] = ci.ci_upper
-            out["ci_method"] = ci.method
-        return MetricResult(out, name="ICE", value_key="ice")
+            # replicates[0] is the estimate itself, evaluated before resampling
+            bias = max(float(np.mean(replicates[1:])) - ice, 0.0)
+            out["ice_bias_corrected"] = max(ice - bias, 0.0)
+            out["ci_lower"] = max(ci.ci_lower - 2 * bias, 0.0)
+            out["ci_upper"] = ci.ci_upper - bias
+            out["ci_method"] = "bias-adjusted " + ci.method
+
+            # Test of calibration: draw outcomes from the predicted probabilities
+            # (consistency resampling, Broecker and Smith, Weather Forecast 2007).
+            rng = np.random.default_rng(0)
+            null = np.array(
+                [
+                    _ice(_ece(code, bin_of, conf, (rng.random(len(g)) < conf) * 1.0))
+                    for _ in range(1000)
+                ]
+            )
+            p_calibration = float((1 + np.sum(null >= ice - 1e-12)) / 1001)
+            out["p_value_calibration"] = p_calibration
+            out["ice_null_mean"] = float(null.mean())
+
+            # Test of equal calibration error: shuffle the group labels.
+            if n_groups >= 2:
+                null = np.array(
+                    [
+                        np.ptp(_ece(rng.permutation(code), bin_of, conf, corr))
+                        for _ in range(1000)
+                    ]
+                )
+                out["delta_ice_p_value"] = float(
+                    (1 + np.sum(null >= delta_ice - 1e-12)) / 1001
+                )
+                out["delta_ice_null_mean"] = float(null.mean())
+        return MetricResult(
+            out,
+            name="ICE",
+            value_key="ice",
+            p_value=p_calibration,
+            p_label="calibration test p",
+        )

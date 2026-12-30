@@ -55,7 +55,9 @@ class HealthcareSystemStratifiedFairness:
             systems_without_comparison, between_system_sd,
             between_system_range, delta_between (variance, for compatibility),
             n_systems, interpretation, and a 95% bootstrap CI for HSSF that
-            resamples within each system-by-group cell.
+            resamples within each system-by-group cell, with
+            ``p_value_permutation``, which shuffles group labels within each
+            system to test for no within-system difference.
 
         Raises:
             ValueError: for mismatched or empty inputs, non-finite outcomes, an
@@ -145,6 +147,7 @@ class HealthcareSystemStratifiedFairness:
         }
 
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         strata = {(k, grp): v for k, c in cells.items() for grp, v in c.items()}
 
@@ -165,4 +168,5 @@ class HealthcareSystemStratifiedFairness:
             out["ci_lower"] = ci.ci_lower
             out["ci_upper"] = ci.ci_upper
             out["ci_method"] = ci.method
+            _add_gap_test(out, strata, _hssf_boot, blocks={k: k[0] for k in strata})
         return MetricResult(out, name="HSSF", value_key="hssf")

@@ -4,6 +4,12 @@ from typing import Dict, Optional, Sequence, Union
 import numpy as np
 
 
+def _relative_gap(a: float, b: float) -> float:
+    """|a - b| / max(a, b), and 0 when both are 0."""
+    d = max(a, b)
+    return float(abs(a - b) / d) if d > 0 else 0.0
+
+
 class HarmAdjustedFairnessGap:
     """
     Domain 2: Fairness, Equity, and Ethics Assessment
@@ -67,7 +73,10 @@ class HarmAdjustedFairnessGap:
             MetricResult with harm for each group, the normalized gap (``hafg``,
             total harm), and, when the group sizes are known, the harm per patient
             in each group and ``hafg_per_patient``, the gap that compares groups
-            of different sizes fairly. A warning recommends it when the sizes
+            of different sizes fairly. With case lists it also carries
+            ``hafg_per_patient_ci`` and ``p_value_permutation``, a test of equal
+            harm per patient (its ``permutation_null_mean`` is on the
+            ``hafg_per_patient`` scale). A warning recommends it when the sizes
             differ by more than 10%.
         """
         for name, errors in (("group1", group1_errors), ("group2", group2_errors)):
@@ -179,15 +188,27 @@ class HarmAdjustedFairnessGap:
             c1 = np.array([self._harm_per_case(c) for c in labels1], dtype=float)
             c2 = np.array([self._harm_per_case(c) for c in labels2], dtype=float)
             rng = np.random.default_rng(0)
-            boots = []
+            boots, boots_pp = [], []
             for _ in range(1000):
                 h1 = c1[rng.integers(0, n1, size=n1)].sum()
                 h2 = c2[rng.integers(0, n2, size=n2)].sum()
-                d = max(h1, h2)
-                boots.append(abs(h1 - h2) / d if d > 0 else 0.0)
+                boots.append(_relative_gap(h1, h2))
+                boots_pp.append(_relative_gap(h1 / n1, h2 / n2))
             lo, hi = np.percentile(boots, [2.5, 97.5])
             out["ci_lower"] = float(lo)
             out["ci_upper"] = float(hi)
             out["ci_method"] = "bootstrap (stratified by group)"
+            lo, hi = np.percentile(boots_pp, [2.5, 97.5])
+            out["hafg_per_patient_ci"] = (float(lo), float(hi))
+
+            # The test compares harm per patient, so it does not mistake a
+            # difference in group size for a difference in harm.
+            from equimed_dss.inference.resampling import _add_gap_test
+
+            _add_gap_test(
+                out,
+                {"group1": c1, "group2": c2},
+                lambda s: _relative_gap(s["group1"].mean(), s["group2"].mean()),
+            )
 
         return MetricResult(out, name="HAFG", value_key="hafg")

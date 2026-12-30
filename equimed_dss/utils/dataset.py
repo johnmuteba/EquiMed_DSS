@@ -1,4 +1,6 @@
-from typing import Any, Dict, List, Optional, Union
+import inspect
+import warnings
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -50,15 +52,13 @@ class EquiMedDataset:
 
         Args:
             filepath: Path to the CSV file.
-            **kwargs: Arguments passed to pd.read_csv and the constructor.
+            **kwargs: Constructor arguments (target_col, prediction_col, ...);
+                every other argument is passed to pd.read_csv (sep, encoding,
+                dtype, na_values, ...).
         """
-        # Separate read_csv args from constructor args
-        read_csv_args = {
-            k: v
-            for k, v in kwargs.items()
-            if k in ["sep", "header", "index_col", "usecols"]
-        }
-        constructor_args = {k: v for k, v in kwargs.items() if k not in read_csv_args}
+        own = set(inspect.signature(cls.__init__).parameters) - {"self", "data"}
+        constructor_args = {k: v for k, v in kwargs.items() if k in own}
+        read_csv_args = {k: v for k, v in kwargs.items() if k not in own}
 
         df = pd.read_csv(filepath, **read_csv_args)
         return cls(df, **constructor_args)
@@ -80,15 +80,24 @@ class EquiMedDataset:
             sensitive_col: The sensitive column to group by.
 
         Returns:
-            Dictionary mapping group names to metric scores.
+            Dictionary mapping group names to metric scores. Rows with a missing
+            group are left out, and a warning gives their number.
         """
         if sensitive_col not in self.df.columns:
             raise ValueError(f"Sensitive column '{sensitive_col}' not found.")
         if not self.prediction_col:
             raise ValueError("Prediction column not specified.")
 
+        n_missing = int(self.df[sensitive_col].isna().sum())
+        if n_missing:
+            warnings.warn(
+                f"{n_missing} of {len(self.df)} rows have no '{sensitive_col}' value "
+                "and are left out of the group metrics.",
+                UserWarning,
+                stacklevel=2,
+            )
         results = {}
-        groups = self.df[sensitive_col].unique()
+        groups = self.df[sensitive_col].dropna().unique()
 
         for group in groups:
             group_data = self.df[self.df[sensitive_col] == group]
@@ -139,13 +148,33 @@ class EquiMedDataset:
         """
         Generate error counts (FN, FP) for two groups for HAFG.
         Assumes binary classification (0/1).
+
+        Raises:
+            ValueError: if the column or either group is not in the data (a
+                misspelled group would otherwise count as a group with no
+                errors), or if labels or predictions are not all 0 or 1.
         """
         if not self.prediction_col:
             raise ValueError("Prediction column not specified.")
+        if sensitive_col not in self.df.columns:
+            raise ValueError(f"Sensitive column '{sensitive_col}' not found.")
+        present = list(self.df[sensitive_col].dropna().unique())
+        absent = [g for g in (group1, group2) if g not in present]
+        if absent:
+            raise ValueError(
+                f"{absent} not found in '{sensitive_col}'; the groups present are "
+                f"{sorted(present, key=str)}."
+            )
 
         def get_errors(group_df):
             y_true = group_df[self.target_col]
             y_pred = group_df[self.prediction_col]
+            for col in (self.target_col, self.prediction_col):
+                if not group_df[col].isin([0, 1]).all():
+                    raise ValueError(
+                        f"Column '{col}' must contain only 0 and 1, with no missing "
+                        "values, to count errors."
+                    )
             fn = ((y_true == 1) & (y_pred == 0)).sum()
             fp = ((y_true == 0) & (y_pred == 1)).sum()
             return {"fn": int(fn), "fp": int(fp)}

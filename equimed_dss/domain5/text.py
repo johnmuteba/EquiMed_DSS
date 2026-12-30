@@ -1,5 +1,10 @@
 """Text-based fairness metrics: LDDI, REG, CIDR, DCI, UQG.
 
+Each metric is a gap between groups, which sampling noise alone keeps away from
+"no gap". Every result therefore also carries ``p_value_permutation`` (group
+labels shuffled 1000 times) and ``permutation_null_mean``; do not read a
+bootstrap CI that excludes "no gap" as evidence of a difference.
+
 These operate on LLM response text (or precomputed derived quantities) grouped by
 demographic group. Formulas follow the technical supplement.
 """
@@ -19,6 +24,12 @@ def _sentences(text: str) -> list:
     # decimals ("troponin 0.04 ng/mL") do not end a sentence.
     parts = re.split(r"[.!?]+(?=\s|$)", text or "")
     return [p for p in parts if p.strip()]
+
+
+def _mean_gap(strata) -> float:
+    """Largest minus smallest group mean."""
+    means = [float(v.mean()) for v in strata.values()]
+    return max(means) - min(means)
 
 
 class LexicalDiversityDisparityIndex:
@@ -72,6 +83,7 @@ class LexicalDiversityDisparityIndex:
         # Bootstrap that resamples responses within each group (group sizes
         # fixed; up to 1.9.5 responses were pooled across groups).
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         strata = {
             str(grp): [_tokens(r) for r in texts]
@@ -88,6 +100,7 @@ class LexicalDiversityDisparityIndex:
             return float(max(rv) - min(rv))
 
         ci = stratified_bootstrap_ci(strata, _lddi, n_boot=1000, random_state=0)
+        _add_gap_test(out, strata, _lddi)
         out["ci_lower"] = ci.ci_lower
         out["ci_upper"] = ci.ci_upper
         out["ci_method"] = ci.method
@@ -172,6 +185,7 @@ class RecommendationEntropyGap:
 
         # Bootstrap that resamples recommendations within each group.
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         def _entropy(recs):
             n = len(recs)
@@ -182,15 +196,13 @@ class RecommendationEntropyGap:
         strata = {
             str(grp): list(recs) for grp, recs in recommendations_by_group.items()
         }
-        ci = stratified_bootstrap_ci(
-            strata,
-            lambda smp: float(
-                max(_entropy(v) for v in smp.values())
-                - min(_entropy(v) for v in smp.values())
-            ),
-            n_boot=1000,
-            random_state=0,
-        )
+
+        def _reg(smp):
+            values = [_entropy(v) for v in smp.values()]
+            return max(values) - min(values)
+
+        ci = stratified_bootstrap_ci(strata, _reg, n_boot=1000, random_state=0)
+        _add_gap_test(out, strata, _reg)
         out["ci_lower"] = ci.ci_lower
         out["ci_upper"] = ci.ci_upper
         out["ci_method"] = ci.method
@@ -252,6 +264,7 @@ class ClinicalInformationDensityRatio:
 
         # Bootstrap that resamples responses (with tokens) within each group.
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         strata = {
             str(grp): np.array([(nc / nt) * 100 for nc, nt in pairs if nt > 0])
@@ -264,6 +277,7 @@ class ClinicalInformationDensityRatio:
             return float(min(cids) / m) if m > 0 else float("nan")
 
         ci = stratified_bootstrap_ci(strata, _cidr_min, n_boot=1000, random_state=0)
+        _add_gap_test(out, strata, _cidr_min, alternative="less")
         out["ci_lower"] = ci.ci_lower
         out["ci_upper"] = ci.ci_upper
         out["ci_method"] = ci.method
@@ -363,16 +377,10 @@ class DiagnosticCompletenessIndex:
 
         # Bootstrap that resamples responses within each group.
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
-        ci = stratified_bootstrap_ci(
-            strata,
-            lambda smp: float(
-                max(v.mean() for v in smp.values())
-                - min(v.mean() for v in smp.values())
-            ),
-            n_boot=1000,
-            random_state=0,
-        )
+        ci = stratified_bootstrap_ci(strata, _mean_gap, n_boot=1000, random_state=0)
+        _add_gap_test(out, strata, _mean_gap)
         out["ci_lower"] = ci.ci_lower
         out["ci_upper"] = ci.ci_upper
         out["ci_method"] = ci.method
@@ -464,16 +472,10 @@ class UncertaintyQuantificationGap:
 
         # Bootstrap that resamples responses within each group.
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
-        ci = stratified_bootstrap_ci(
-            strata,
-            lambda smp: float(
-                max(v.mean() for v in smp.values())
-                - min(v.mean() for v in smp.values())
-            ),
-            n_boot=1000,
-            random_state=0,
-        )
+        ci = stratified_bootstrap_ci(strata, _mean_gap, n_boot=1000, random_state=0)
+        _add_gap_test(out, strata, _mean_gap)
         out["ci_lower"] = ci.ci_lower
         out["ci_upper"] = ci.ci_upper
         out["ci_method"] = ci.method

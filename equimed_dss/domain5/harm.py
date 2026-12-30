@@ -40,7 +40,9 @@ class WeightedClinicalHarmAdjustedFairnessGap:
             losses: per-sample loss L(Yhat_i, Y_i) (e.g. 0/1 misclassification).
 
         Returns:
-            Dict with harm_by_group, whafg_max, most_harmed_group, and interpretation.
+            Dict with harm_by_group, whafg_max, most_harmed_group, interpretation,
+            a 95% bootstrap CI and ``p_value_permutation``, the test of no
+            difference between the groups (the CI cannot show that).
         """
         g = np.asarray(groups)
         w = np.asarray(severity_weights, dtype=float)
@@ -78,18 +80,17 @@ class WeightedClinicalHarmAdjustedFairnessGap:
         # fixed), so every replicate compares the same groups as the estimate.
         # (Up to 1.9.5 samples were pooled, and small groups could vanish.)
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         if len(harm_by_group) >= 2:
             strata = {str(grp): harm[g == grp] for grp in np.unique(g)}
-            ci = stratified_bootstrap_ci(
-                strata,
-                lambda smp: float(
-                    max(v.mean() for v in smp.values())
-                    - min(v.mean() for v in smp.values())
-                ),
-                n_boot=1000,
-                random_state=0,
-            )
+
+            def _gap(smp):
+                means = [float(v.mean()) for v in smp.values()]
+                return max(means) - min(means)
+
+            ci = stratified_bootstrap_ci(strata, _gap, n_boot=1000, random_state=0)
+            _add_gap_test(out, strata, _gap)
             out["ci_lower"] = ci.ci_lower
             out["ci_upper"] = ci.ci_upper
             out["ci_method"] = ci.method

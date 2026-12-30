@@ -69,6 +69,7 @@ from .inference import (
     MetricResult,
     bootstrap_ci,
     bootstrap_metric,
+    permutation_gap_test,
     permutation_test,
     proportion_ci,
     wilson_ci,
@@ -122,4 +123,5 @@ __all__ = [
     "bootstrap_ci",
     "bootstrap_metric",
     "permutation_test",
+    "permutation_gap_test",
 ]

@@ -31,7 +31,8 @@ class EthicalRiskIndex:
             MetricResult with ERI (mean severity per output) and SVR (violation rate
             per 1000). ERI carries a 95% percentile-bootstrap CI computed over the
             full per-output severity vector (severity for violating outputs, 0 for
-            the rest); SVR is a proportion, so its rate carries a Wilson CI. Printing
+            the rest), except when no violation was observed: the severity of unseen
+            violations is then unknown, so only SVR has an interval. SVR is a proportion, so its rate carries a Wilson CI. Printing
             shows ERI with its CI.
         """
         from equimed_dss.inference import MetricResult, bootstrap_ci, proportion_ci
@@ -78,7 +79,15 @@ class EthicalRiskIndex:
             },
         }
 
-        if len(per_output) >= 2:
+        if n_violations == 0:
+            # Every resample of an all-zero vector is zero, so the bootstrap would
+            # give a 0-0 interval and claim certainty that does not exist. The
+            # severity of violations not yet seen is unknown, so only the rate
+            # (svr_ci_upper) can be bounded.
+            out["ci_unavailable_reason"] = (
+                "no violations observed; see svr_ci_upper for the rate"
+            )
+        elif len(per_output) >= 2:
             ci = bootstrap_ci(
                 per_output, lambda s: float(np.mean(s)), n_boot=1000, random_state=0
             )

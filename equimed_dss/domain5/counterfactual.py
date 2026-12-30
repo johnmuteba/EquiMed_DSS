@@ -136,7 +136,8 @@ class SemanticRobustnessParityIndex:
         Returns:
             Dict with robustness_by_group (means), min_robustness,
             max_robustness, srpi, least_robust_group, interpretation and a 95%
-            bootstrap CI that resamples queries within each group. SRPI is NaN
+            bootstrap CI that resamples queries within each group, with
+            ``p_value_permutation`` as the test of equal robustness. SRPI is NaN
             (undefined) when every group has zero robustness (up to 1.9.5 it was
             0, which read as maximal disparity).
 
@@ -182,9 +183,11 @@ class SemanticRobustnessParityIndex:
         }
 
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         if mx > 0:
             ci = stratified_bootstrap_ci(strata, _srpi, n_boot=1000, random_state=0)
+            _add_gap_test(out, strata, _srpi, alternative="less")
             out["ci_lower"] = ci.ci_lower
             out["ci_upper"] = ci.ci_upper
             out["ci_method"] = ci.method

@@ -45,7 +45,10 @@ class HierarchicalEquityRatio:
         Returns:
             MetricResult mapping each group name to its HER (``{"score", ...}``) and
             also carrying the scalar ``her_gap`` (and a 95% CI when
-            ``group_observations`` is given). Printing shows the HER gap with its CI.
+            ``group_observations`` is given). Printing shows the HER gap with its CI
+            and a permutation p-value, also available as the attribute
+            ``result.p_value_permutation``. Use that p-value, not the CI, to judge
+            whether the groups differ: a max-min gap exceeds 0 by noise alone.
 
         Raises:
             ValueError: if the reference group is missing or its score is not
@@ -93,9 +96,13 @@ class HierarchicalEquityRatio:
         # ``for g, r in result.items(): r["score"]`` works unchanged.
         her_gap = float(max(ratios.values()) - min(ratios.values())) if ratios else 0.0
 
-        from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference import (
+            MetricResult,
+            permutation_gap_test,
+            stratified_bootstrap_ci,
+        )
 
-        ci_tuple = None
+        ci_tuple = p_value = None
         if group_observations is not None:
             missing = set(group_scores) - set(group_observations)
             if missing:
@@ -122,8 +129,12 @@ class HierarchicalEquityRatio:
             # replicate without the reference returned the point estimate.)
             ci = stratified_bootstrap_ci(strata, _gap, n_boot=1000, random_state=0)
             ci_tuple = (ci.ci_lower, ci.ci_upper, ci.method)
+            if len(strata) >= 2:
+                p_value = permutation_gap_test(strata, _gap).p_value
 
-        return MetricResult(her_scores, name="HER (gap)", point=her_gap, ci=ci_tuple)
+        return MetricResult(
+            her_scores, name="HER (gap)", point=her_gap, ci=ci_tuple, p_value=p_value
+        )
 
     def calculate_bias_gini(
         self,
@@ -149,6 +160,7 @@ class HierarchicalEquityRatio:
             did) does not give a sampling interval.
         """
         from equimed_dss.inference import MetricResult, stratified_bootstrap_ci
+        from equimed_dss.inference.resampling import _add_gap_test
 
         def _gini(vals) -> float:
             vals = list(vals)
@@ -188,12 +200,14 @@ class HierarchicalEquityRatio:
         out = {"bias_gini": gini, "n_groups": len(scores)}
 
         if strata is not None and len(strata) >= 2:
+
+            def _gini_of_means(smp):
+                return _gini([float(np.mean(v)) for v in smp.values()])
+
             ci = stratified_bootstrap_ci(
-                strata,
-                lambda smp: _gini([float(np.mean(v)) for v in smp.values()]),
-                n_boot=1000,
-                random_state=0,
+                strata, _gini_of_means, n_boot=1000, random_state=0
             )
+            _add_gap_test(out, strata, _gini_of_means)
             out["ci_lower"] = ci.ci_lower
             out["ci_upper"] = ci.ci_upper
             out["ci_method"] = ci.method

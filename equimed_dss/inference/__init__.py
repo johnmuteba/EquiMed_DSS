@@ -11,6 +11,7 @@ from equimed_dss.inference.resampling import (
     block_bootstrap_ci,
     bootstrap_ci,
     bootstrap_metric,
+    permutation_gap_test,
     permutation_test,
     proportion_ci,
     stratified_bootstrap_ci,
@@ -27,4 +28,5 @@ __all__ = [
     "stratified_bootstrap_ci",
     "block_bootstrap_ci",
     "permutation_test",
+    "permutation_gap_test",
 ]

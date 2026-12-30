@@ -43,6 +43,7 @@ __all__ = [
     "stratified_bootstrap_ci",
     "block_bootstrap_ci",
     "permutation_test",
+    "permutation_gap_test",
 ]
 
 
@@ -71,16 +72,36 @@ class MetricResult(dict):
         per-group entries while the printed scalar is the across-group gap).
     ci : explicit ``(lower, upper, method)`` tuple, used the same way as
         ``point`` when the CI is not stored as ``ci_lower`` / ``ci_upper`` keys.
+    p_value : explicit p-value shown after the CI; by default the
+        ``p_value_permutation`` key is used when the result has one.
+    p_label : the name printed before the p-value (default "permutation p").
     """
 
     def __init__(
-        self, data=None, *, name="metric", value_key=None, point=None, ci=None
+        self,
+        data=None,
+        *,
+        name="metric",
+        value_key=None,
+        point=None,
+        ci=None,
+        p_value=None,
+        p_label="permutation p",
     ):
         super().__init__(data or {})
         self._name = name
         self._value_key = value_key
         self._point_override = point
         self._ci_override = ci
+        self._p_override = p_value
+        self._p_label = p_label
+
+    @property
+    def p_value_permutation(self):
+        """Permutation p-value of the metric, or None when none was computed."""
+        if self._p_override is not None and self._p_label == "permutation p":
+            return self._p_override
+        return self.get("p_value_permutation")
 
     def _point(self):
         if self._point_override is not None:
@@ -110,8 +131,14 @@ class MetricResult(dict):
             tail = f"95% CI [{lo:.3f}; {hi:.3f}]"
             if method:
                 tail += f" ({method})"
+            p = self._p_override
+            if p is None:
+                p = self.get("p_value_permutation")
+            if p is not None:
+                tail += f"; {self._p_label}={p:.3f}"
             return f"{head} :: {tail}"
-        return f"{head} :: 95% CI unavailable (needs observation-level input)"
+        reason = self.get("ci_unavailable_reason", "needs observation-level input")
+        return f"{head} :: 95% CI unavailable ({reason})"
 
     __repr__ = __str__
 
@@ -185,6 +212,7 @@ class InferenceResult:
     n_boot: Optional[int] = None
     n_clusters: Optional[int] = None
     n_failed: Optional[int] = None
+    null_mean: Optional[float] = None
 
     def to_dict(self) -> dict:
         """Drop unpopulated (None) fields for compact JSON export."""
@@ -551,3 +579,111 @@ def permutation_test(
         p_value=float(p),
         n_boot=n_perm,
     )
+
+
+def permutation_gap_test(
+    strata: Dict[Any, Sequence],
+    statistic: Callable[[Dict[Any, Sequence]], float],
+    alternative: str = "greater",
+    n_perm: int = 1000,
+    random_state: Optional[int] = 0,
+    blocks: Optional[Dict[Any, Any]] = None,
+) -> InferenceResult:
+    """Permutation test for a between-group gap over any number of groups.
+
+    A max-min gap (or a min/max ratio) between groups differs from "no gap" by
+    sampling noise alone, so its bootstrap interval can exclude 0 (or 1) when the
+    groups do not differ. This test shuffles the group labels, keeping the group
+    sizes, and compares the observed gap with the gaps obtained that way.
+
+    Parameters
+    ----------
+    strata : mapping group -> its observations (list or array), non-empty.
+    statistic : callable mapping a dict of the same keys to a float.
+    alternative : "greater" when a larger statistic means more disparity (gaps),
+        "less" when a smaller one does (min/max ratios).
+    blocks : optional mapping group key -> block; labels are then shuffled only
+        within a block (for example within a healthcare system).
+
+    Returns an :class:`InferenceResult` whose ``p_value`` is the add-one
+    estimate and whose ``null_mean`` is the average statistic under shuffling,
+    the gap to expect from noise alone. Permutations with an undefined statistic
+    are dropped and counted in ``n_failed``. Records must be independent: with
+    several records per patient the p-value is too small.
+    """
+    if alternative not in ("greater", "less"):
+        raise ValueError("alternative must be 'greater' or 'less'")
+    if int(n_perm) < 1:
+        raise ValueError("n_perm must be at least 1")
+    keys = list(strata)
+    if len(keys) < 2:
+        raise ValueError("a gap test needs at least two groups")
+    data = {}
+    for k in keys:
+        v = strata[k]
+        data[k] = v if isinstance(v, np.ndarray) else list(v)
+        if len(data[k]) == 0:
+            raise ValueError(f"group {k!r} has no observations")
+    members: Dict[Any, list] = {}
+    for k in keys:
+        members.setdefault(blocks[k] if blocks else None, []).append(k)
+    pooled = {}
+    for blk, ks in members.items():
+        if all(isinstance(data[k], np.ndarray) for k in ks):
+            pooled[blk] = np.concatenate([data[k] for k in ks])
+        else:
+            pooled[blk] = [x for k in ks for x in data[k]]
+
+    rng = np.random.default_rng(random_state)
+    obs = float(statistic(data))
+    null, failed = [], 0
+    for _ in range(int(n_perm)):
+        parts = {}
+        for blk, ks in members.items():
+            pool = pooled[blk]
+            order = rng.permutation(len(pool))
+            start = 0
+            for k in ks:
+                idx = order[start : start + len(data[k])]
+                start += len(data[k])
+                parts[k] = (
+                    pool[idx]
+                    if isinstance(pool, np.ndarray)
+                    else [pool[i] for i in idx]
+                )
+        value = float(statistic({k: parts[k] for k in keys}))
+        if np.isfinite(value):
+            null.append(value)
+        else:
+            failed += 1
+    p_value = null_mean = None
+    if null and np.isfinite(obs):
+        arr = np.array(null)
+        extreme = arr >= obs - 1e-12 if alternative == "greater" else arr <= obs + 1e-12
+        p_value = float((1 + np.sum(extreme)) / (1 + len(arr)))
+        null_mean = float(arr.mean())
+    return InferenceResult(
+        estimate=obs,
+        method="permutation test (group labels)",
+        n=sum(len(v) for v in data.values()),
+        conf_level=None,
+        p_value=p_value,
+        n_boot=int(n_perm),
+        n_failed=failed,
+        null_mean=null_mean,
+    )
+
+
+_GAP_CI_NOTE = (
+    "A between-group gap is not zero by chance alone, so this interval can exclude "
+    "'no gap' when the groups do not differ; use p_value_permutation to test for a "
+    "difference and compare the estimate with permutation_null_mean."
+)
+
+
+def _add_gap_test(out, strata, statistic, alternative="greater", blocks=None):
+    """Store a gap metric's permutation test and the note on reading its CI."""
+    test = permutation_gap_test(strata, statistic, alternative, blocks=blocks)
+    out["p_value_permutation"] = test.p_value
+    out["permutation_null_mean"] = test.null_mean
+    out["ci_note"] = _GAP_CI_NOTE

@@ -56,10 +56,12 @@ class InterRaterReliability:
             judge_matrix: numpy array of shape (n_items, n_judges) containing scores.
 
         Returns:
-            Dictionary with ICC score and interpretation.
+            Dictionary with ICC score and interpretation. When every score is
+            identical there is no variance to divide, so ICC is undefined (NaN).
 
         Raises:
-            ValueError: if the matrix is not 2D with at least 2 items and 2 judges.
+            ValueError: if the matrix is not 2D with at least 2 items and 2 judges,
+                or contains missing or infinite scores.
         """
         judge_matrix = np.asarray(judge_matrix, dtype=float)
         if judge_matrix.ndim != 2:
@@ -67,6 +69,28 @@ class InterRaterReliability:
         n_items, n_judges = judge_matrix.shape
         if n_items < 2 or n_judges < 2:
             raise ValueError("ICC(2,1) needs at least 2 items and 2 judges.")
+        if not np.all(np.isfinite(judge_matrix)):
+            raise ValueError(
+                "judge_matrix contains missing or infinite scores; drop those items "
+                "or impute the scores before computing ICC."
+            )
+
+        from equimed_dss.inference import MetricResult, bootstrap_ci
+
+        if np.ptp(judge_matrix) == 0:
+            return MetricResult(
+                {
+                    "score": float("nan"),
+                    "ci_unavailable_reason": "all scores are identical",
+                    "interpretation": {
+                        "range": "undefined",
+                        "ideal": "Higher is better (close to 1)",
+                        "verdict": "Undefined (all scores are identical)",
+                    },
+                },
+                name="ICC(2,1)",
+                value_key="score",
+            )
 
         # Mean squares calculation
         grand_mean = np.mean(judge_matrix)
@@ -99,8 +123,6 @@ class InterRaterReliability:
 
         # 95% CI by bootstrapping over items (rows). Small item counts give a
         # wide, honestly unstable interval.
-        from equimed_dss.inference import MetricResult, bootstrap_ci
-
         ci = bootstrap_ci(
             list(judge_matrix),
             lambda rows: _icc_2_1_score(np.asarray(rows)),

@@ -77,8 +77,14 @@ class BootstrapConfidenceIntervals:
             upper_percentile = (1 - alpha / 2) * 100
             ci_lower = np.percentile(bootstrap_estimates, lower_percentile)
             ci_upper = np.percentile(bootstrap_estimates, upper_percentile)
+        elif method == "bca":
+            ci_lower, ci_upper = self._bca_interval(
+                np.asarray(data), statistic, bootstrap_estimates, alpha
+            )
         else:
-            raise ValueError(f"Method '{method}' not supported. Use 'percentile'.")
+            raise ValueError(
+                f"Method '{method}' not supported. Use 'percentile' or 'bca'."
+            )
 
         observed_statistic = statistic(data)
         ci_width = ci_upper - ci_lower
@@ -90,7 +96,7 @@ class BootstrapConfidenceIntervals:
                 "ci_lower": float(ci_lower),
                 "ci_upper": float(ci_upper),
                 "ci_width": float(ci_width),
-                "ci_method": "bootstrap",
+                "ci_method": "bootstrap" if method == "percentile" else "BCa bootstrap",
                 "observed_statistic": float(observed_statistic),
                 "bootstrap_mean": float(np.mean(bootstrap_estimates)),
                 "bootstrap_std": float(np.std(bootstrap_estimates)),
@@ -112,6 +118,30 @@ class BootstrapConfidenceIntervals:
             name="BCI",
             value_key="observed_statistic",
         )
+
+    @staticmethod
+    def _bca_interval(data, statistic, boots, alpha):
+        """Bias-corrected and accelerated interval (Efron, JASA 1987)."""
+        if len(data) < 2:
+            raise ValueError("The BCa interval needs at least 2 observations.")
+        observed = statistic(data)
+        # Bias correction; ties count half, so a discrete statistic is not
+        # treated as biased.
+        below = np.mean(boots < observed) + 0.5 * np.mean(boots == observed)
+        if not 0 < below < 1:
+            raise ValueError(
+                "The BCa interval is undefined: every bootstrap estimate lies on one "
+                "side of the observed statistic. Use method='percentile'."
+            )
+        z0 = stats.norm.ppf(below)
+        # Acceleration from the jackknife
+        jack = np.array([statistic(np.delete(data, i)) for i in range(len(data))])
+        dev = jack.mean() - jack
+        spread = np.sum(dev**2)
+        accel = np.sum(dev**3) / (6 * spread**1.5) if spread > 0 else 0.0
+        z = z0 + stats.norm.ppf([alpha / 2, 1 - alpha / 2])
+        levels = stats.norm.cdf(z0 + z / (1 - accel * z))
+        return np.percentile(boots, 100 * levels)
 
 
 class StatisticalPowerAnalysis:
@@ -138,7 +168,8 @@ class StatisticalPowerAnalysis:
             effect_size: Cohen's d effect size
             alpha: Type I error rate (default: 0.05)
             power: Desired statistical power (default: 0.8)
-            alternative: 'two-sided' or 'one-sided'
+            alternative: 'two-sided' or 'one-sided' (in the direction of
+                ``effect_size``); 'larger' and 'smaller' are also accepted
 
         Returns:
             Dictionary with required sample size and power analysis results
@@ -149,6 +180,8 @@ class StatisticalPowerAnalysis:
         """
         from statsmodels.stats.power import tt_ind_solve_power
 
+        if alternative == "one-sided":
+            alternative = "larger" if effect_size > 0 else "smaller"
         try:
             n_per_group = tt_ind_solve_power(
                 effect_size=effect_size,

@@ -30,7 +30,8 @@ class EmbeddingConsistencyScore:
             pair in which either vector is all zeros has distance 1.
 
         Raises:
-            ValueError: if the two arrays are not 2D with the same shape.
+            ValueError: if the two arrays are not 2D with the same shape, or contain
+                missing or infinite values.
         """
         original_embeddings = np.asarray(original_embeddings, dtype=float)
         perturbed_embeddings = np.asarray(perturbed_embeddings, dtype=float)
@@ -45,6 +46,11 @@ class EmbeddingConsistencyScore:
         n_samples = original_embeddings.shape[0]
         if n_samples == 0:
             raise ValueError("Embeddings must be non-empty.")
+        if not (
+            np.all(np.isfinite(original_embeddings))
+            and np.all(np.isfinite(perturbed_embeddings))
+        ):
+            raise ValueError("Embeddings must be finite (no missing values).")
         cosine_distances = []
 
         for i in range(n_samples):

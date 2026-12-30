@@ -24,7 +24,18 @@ classes are instantiated with no arguments unless noted.
 > (Bias-Gini without observations, the Bias Concentration Index, JSD, modularity
 > without observations) no interval is reported.
 
-> **Invalid or undefined inputs raise errors.** From 1.10.0, missing values
+> **Use the p-value, not the interval, to judge a gap.** A max-min gap (or a
+> min/max ratio) between groups differs from "no gap" by sampling noise alone, and
+> more so with more groups, so its interval can exclude "no gap" when the groups do
+> not differ. From 1.10.1 HER, Bias-Gini, HAFG, wHAFG, SRPI, LDDI, REG, CIDR, DCI,
+> UQG and HSSF therefore return `p_value_permutation` (group labels shuffled 1000
+> times) and `permutation_null_mean`, the gap expected from noise alone; the
+> printed result shows the p-value. For HER, whose mapping holds only the groups,
+> read `result.p_value_permutation`. The test assumes independent records: with
+> several records per patient its p-value is too small.
+
+> **Invalid or undefined inputs raise errors.** From 1.10.1 missing scores also
+> raise in ICC, ECS and Cronbach's alpha. From 1.10.0, missing values
 > (DFR, IVI, CHR, ICE, mediation), out-of-range values (CHR, CPS, SRPI, ICE, TS,
 > HER), and zero denominators (ATS, GCI, ERI, TS, SRPI and TFD on empty input)
 > raise `ValueError` instead of returning a silent 0 or counting a missing value
@@ -68,7 +79,8 @@ ICC = \frac{MS_R - MS_E}{MS_R + (k-1)\,MS_E + \frac{k}{n}\,(MS_C - MS_E)}, \qqua
 ICC can be negative (less agreement than chance). `bland_altman_analysis` reports
 mean difference and 95% limits of agreement (sample SD). Verdicts follow
 Cicchetti (1994): $\ge 0.75$ excellent, $\ge 0.60$ good, $\ge 0.40$ fair (both
-`calculate_icc_2_1` and `interpret_score` use these bands from 1.10.0).
+`calculate_icc_2_1` and `interpret_score` use these bands from 1.10.0). When all
+scores are identical ICC is undefined and returned as NaN, without a verdict.
 
 ---
 
@@ -98,7 +110,8 @@ HAFG compares **total** harm, so with groups of different sizes it reflects grou
 as well as error rates. When the sizes are known (`group1_n`, `group2_n`, or the
 case lists), the result also gives the harm per patient and `hafg_per_patient`,
 the fair comparison for unequal groups (a warning recommends it when the sizes
-differ by more than 10%). With `group1_cases` / `group2_cases` the 95% CI
+differ by more than 10%). With case lists it also has an interval
+(`hafg_per_patient_ci`), and `p_value_permutation` tests equal harm per patient. With `group1_cases` / `group2_cases` the 95% CI
 resamples cases within each group; case lists that disagree with the counts raise
 `ValueError`.
 
@@ -107,7 +120,9 @@ resamples cases within each group; case lists that disagree with the counts rais
 ERI = \frac{1}{N}\sum_{i=1}^{N}\mathrm{severity}_i .
 ```
 Also returns `svr` (violations per 1000). Lower is better. Severities must be
-finite and non-negative, and $N$ positive (ERI is undefined for $N=0$).
+finite and non-negative, and $N$ positive (ERI is undefined for $N=0$). When no
+violation was observed ERI has no interval (the severity of unseen violations is
+unknown); report `svr_ci_upper`, the upper limit of the violation rate.
 
 ### Intersectional Bias Score (IBS): `domain2.IntersectionalBiasScore`
 `calculate_subgroup_similarity(vectors)`: pairwise Euclidean distances,
@@ -219,7 +234,11 @@ dICE = \max_i ECE_i - \min_i ECE_i .
 OBSERVED EVENT (pass the predicted event probability as `confidences`); for a
 classifier's confidence, whether its label was correct. Values other than 0/1
 raise `ValueError`. Binned ECE is biased upward in small groups, so read dICE
-alongside `n_by_group`.
+alongside `n_by_group`. From 1.10.1 the interval is adjusted for that bias
+(`ice_bias_corrected` gives the corrected value); it can still miss a true ICE
+close to 0, so use `p_value_calibration` to test calibration and
+`delta_ice_p_value` to test for a gap between groups. `ice_null_mean` and
+`delta_ice_null_mean` are the values that noise alone would give.
 
 ### Weighted Clinical Harm-Adjusted Fairness Gap (wHAFG): `domain5.WeightedClinicalHarmAdjustedFairnessGap.calculate_whafg`
 ```math

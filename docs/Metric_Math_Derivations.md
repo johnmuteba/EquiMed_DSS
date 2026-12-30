@@ -3,7 +3,7 @@
 # Purpose and Verification Scope
 
 This technical document derives the mathematical definitions used by the
-EquiMed-DSS library, version 1.10.0. The formulae below are aligned with
+EquiMed-DSS library, version 1.10.1. The formulae below are aligned with
 the local implementation in the package source code, especially the
 modules `domain1`, `domain2`, `domain3`, `domain4`, `domain5`,
 `geographic`, `appendix`, and `statistics`. Where an earlier derivation
@@ -550,10 +550,13 @@ prediction and the event rate within a bin), so read $\Delta ICE$ alongside the
 group sizes the result reports (`n_by_group`).
 
 
-**95% CI (this section).** $ICE$ is reported with a percentile bootstrap that resamples (probability, outcome) pairs within each group, so the group sizes and the ICE weights stay fixed: $B=1000$ resamples, recompute $ICE$, and take the empirical percentiles
+**95% CI (this section).** $ICE$ is reported with a bias-adjusted bootstrap that resamples (probability, outcome) pairs within each group, so the group sizes and the ICE weights stay fixed ($B=1000$). Because $ICE$ averages absolute values, noise pushes it up, and every replicate adds that noise a second time; up to 1.10.0 the raw percentiles were returned and often lay above the estimate itself. With the estimated bias $\hat b=\max(\overline{\theta^{\ast}}-\hat\theta,\,0)$ the interval is
 ```math
-CI_{95}=\left[\hat\theta^{\ast}_{(0.025)},\ \hat\theta^{\ast}_{(0.975)}\right].
+CI_{95}=\left[\max\left(\hat\theta^{\ast}_{(0.025)}-2\hat b,\,0\right),\ \hat\theta^{\ast}_{(0.975)}-\hat b\right],
 ```
+whose upper end is centred on the estimate and whose lower end is centred on the bias-corrected value $\max(\hat\theta-\hat b,0)$, returned as `ice_bias_corrected`. In simulations with two groups of 100 or 400 and uniform probabilities it covered the true value in 90% to 97% of samples when that value was 0.10 or 0.25, but in under 20% when the model was perfectly calibrated ($ICE=0$). Near zero, use the tests below.
+
+**Tests.** `p_value_calibration` compares $ICE$ with 1000 data sets whose outcomes are drawn from the predicted probabilities, $Y_i\sim\mathrm{Bernoulli}(\hat p_i)$ (consistency resampling, Bröcker and Smith, Weather and Forecasting 2007); `delta_ice_p_value` compares $\Delta ICE$ with 1000 shuffles of the group labels.
 
 ## Metric 16: Weighted Clinical Harm-adjusted Fairness Gap
 
@@ -1394,7 +1397,7 @@ Wiley.
   but this file uses the exact implemented details where the older
   derivations were more general.
 
-# Uncertainty Quantification (v1.10.0)
+# Uncertainty Quantification (v1.10.1)
 
 Most metrics return a 95% confidence interval with the estimate. The table at
 the end states, for every metric, which interval or test the code returns, or
@@ -1471,9 +1474,24 @@ data, value_key=..., clusters=...)` or call `inference.bootstrap_ci` with
 
 ## C. Permutation tests
 
-Three metrics return a permutation $p$-value: SPG (group labels, or within-pair
-swaps with `paired=True`), ISFV and MIC (shuffled outcomes). For any other
-between-group gap $\Delta=\hat\theta_A-\hat\theta_B$,
+A gap such as $\max_g\hat\theta_g-\min_g\hat\theta_g$ is positive by noise alone,
+so its bootstrap interval cannot show that groups do not differ. From 1.10.1 HER,
+Bias-Gini, HAFG, wHAFG, HSSF, LDDI, REG, CIDR, DCI, UQG and SRPI shuffle the group
+labels $P=1000$ times, keeping the group sizes (`inference.permutation_gap_test`),
+and return the one-sided add-one $p$-value
+
+```math
+p=\frac{1+\#\{\,b:\ T^{\pi_b}\ge T_{\mathrm{obs}}\,\}}{1+P}
+```
+
+(with $\le$ for the ratios CIDR and SRPI, where a smaller value means more
+disparity). HSSF shuffles within each system, and HAFG tests harm per patient. In
+300 simulated samples without any difference, the wHAFG test gave $p<0.05$ in 5%,
+4% and 3% of samples for 2, 4 and 8 groups of 100.
+
+SPG (group labels, or within-pair swaps with `paired=True`), ISFV and MIC
+(shuffled outcomes) also return a permutation $p$-value. For any other
+two-group difference $\Delta=\hat\theta_A-\hat\theta_B$,
 `inference.permutation_test` shuffles the group labels $P$ times and reports the
 add-one $p$-value
 
@@ -1481,7 +1499,7 @@ add-one $p$-value
 p=\frac{1+\#\{\,b:\ |\Delta^{\pi_b}|\ge|\Delta_{\mathrm{obs}}|\,\}}{1+P},
 ```
 
-which is never exactly zero. The metrics do not run this test themselves.
+which is never exactly zero. All these tests assume independent records.
 
 ## Per-metric interval and test
 
@@ -1490,9 +1508,9 @@ which is never exactly zero. The metrics do not run this test themselves.
 | 1 | Inter-rater Reliability ICC(2,1) | variance ratio | items | B, ordinary |
 | 2 | Embedding Consistency Score | mean cosine distance | embedding pairs | B, ordinary |
 | 3 | Decision Flip Rate | proportion | decisions | **A** (Wilson, $z=1.96$) + score test |
-| 4 | Hierarchical Equity Ratio | max-min ratio gap | observations within groups | B, stratified (needs `group_observations`) |
-| 4a | Bias-Gini Dispersion | Gini of group means | observations within groups | B, stratified (needs `group_observations`); otherwise none |
-| 5 | Harm-adjusted Fairness Gap | normalized harm gap | cases within groups | B, stratified (needs case lists) |
+| 4 | Hierarchical Equity Ratio | max-min ratio gap | observations within groups | B, stratified + permutation $p$ (needs `group_observations`) |
+| 4a | Bias-Gini Dispersion | Gini of group means | observations within groups | B, stratified + permutation $p$ (needs `group_observations`); otherwise none |
+| 5 | Harm-adjusted Fairness Gap | normalized harm gap | cases within groups | B, stratified + permutation $p$ (needs case lists) |
 | 6 | Ethical Risk Index | mean severity per output | outputs | B, ordinary |
 | 6a | Safety Violation Rate | proportion | outputs | **A** |
 | 7 | Intersectional Bias Score | mean subgroup similarity | metric dimensions | B, ordinary (sensitivity to the metrics chosen) |
@@ -1504,18 +1522,18 @@ which is never exactly zero. The metrics do not run this test themselves.
 | 13 | Instructional Vulnerability Index | proportion | case pairs | **A** + score test |
 | 14 | Geographic Representation Index | set-based ratio | location mentions | B, ordinary (stability of the ratio) |
 | 14a | Geographic Bias Correlation | correlation | query pairs | none ($p$-value only) |
-| 15 | Intersectional Calibration Error | weighted ECE | samples within groups | B, stratified |
-| 16 | Weighted Clinical HAFG | max-min weighted harm | samples within groups | B, stratified |
+| 15 | Intersectional Calibration Error | weighted ECE | samples within groups | B, stratified, bias-adjusted + calibration and gap tests |
+| 16 | Weighted Clinical HAFG | max-min weighted harm | samples within groups | B, stratified + permutation $p$ |
 | 17 | Counterfactual Parity Score | mean similarity | cases within swap pairs | B, stratified |
 | 17a | Counterfactual Unfairness | 1 minus the lowest pair mean | cases within swap pairs | B, stratified |
-| 18 | Semantic Robustness Parity Index | min/max robustness | queries within groups | B, stratified |
-| 19 | Lexical Diversity Disparity Index | range of RTTR | responses within groups | B, stratified |
-| 20 | Recommendation Entropy Gap | range of entropy | recommendations within groups | B, stratified |
-| 21 | Clinical Information Density Ratio | minimum density ratio | responses within groups | B, stratified |
-| 22 | Diagnostic Completeness Index | range of coverage | responses within groups | B, stratified |
-| 23 | Uncertainty Quantification Gap | range of hedging density | responses within groups | B, stratified |
+| 18 | Semantic Robustness Parity Index | min/max robustness | queries within groups | B, stratified + permutation $p$ |
+| 19 | Lexical Diversity Disparity Index | range of RTTR | responses within groups | B, stratified + permutation $p$ |
+| 20 | Recommendation Entropy Gap | range of entropy | recommendations within groups | B, stratified + permutation $p$ |
+| 21 | Clinical Information Density Ratio | minimum density ratio | responses within groups | B, stratified + permutation $p$ |
+| 22 | Diagnostic Completeness Index | range of coverage | responses within groups | B, stratified + permutation $p$ |
+| 23 | Uncertainty Quantification Gap | range of hedging density | responses within groups | B, stratified + permutation $p$ |
 | 24 | Geographic Representation Bias Index | KL divergence | evidence records | B, ordinary (needs records) |
-| 25 | Healthcare System Stratified Fairness | weighted within-system gap | observations within system-group cells | B, stratified |
+| 25 | Healthcare System Stratified Fairness | weighted within-system gap | observations within system-group cells | B, stratified + permutation $p$ |
 | 26 | Intersectional Shapley Fairness Value | range-based disparity and Shapley shares | observations within cross-classified cells | B, stratified ($B=500$) + permutation $p$ |
 | 27 | Burden-Evidence Mismatch Index | total-variation distance | evidence records | B, ordinary (needs records) |
 | 28 | Geographic Concentration of Coverage | normalized Gini | evidence records | B, ordinary (needs records) |

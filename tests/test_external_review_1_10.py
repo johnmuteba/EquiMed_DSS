@@ -159,7 +159,7 @@ def test_ice_outcome_and_bins_are_validated():
         ice.calculate_ice(["a", "b"], [0.2, 0.4], [0, 1], n_bins=0)
     res = ice.calculate_ice(["a"] * 6 + ["b"] * 6, np.linspace(0.05, 0.95, 12),
                             [0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1], n_bins=5)
-    assert res["ci_method"] == STRATIFIED
+    assert res["ci_method"] == "bias-adjusted " + STRATIFIED
 
 
 def test_cps_requires_a_0_1_scale_and_reports_a_cfu_interval():

@@ -5,6 +5,45 @@ All notable changes to EquiMed-DSS will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.1] - 2026-12-31
+
+Point estimates are unchanged for valid inputs (ICE, wHAFG, HER, SRPI and HSSF were
+compared with 1.10.0 on 40 random cases). The interval of ICE changes, and results
+that relied on an interval excluding "no gap" should be read again with the new
+p-values.
+
+### Added
+- **Permutation p-values for between-group gaps.** HER, Bias-Gini, HAFG, wHAFG,
+  HSSF, LDDI, REG, CIDR, DCI, UQG and SRPI return `p_value_permutation`,
+  `permutation_null_mean` and `ci_note` (HER: the attribute
+  `result.p_value_permutation`), and the printed result shows the p-value. A
+  max-min gap is positive by noise alone: with four equal groups of 100 the wHAFG
+  interval excluded 0 in every one of 150 simulated samples.
+- `inference.permutation_gap_test`, for any number of groups and optional blocks.
+- `hafg_per_patient_ci`.
+- `method="bca"` in `BootstrapConfidenceIntervals.calculate_bci` (it was documented
+  but raised an error).
+
+### Changed
+- **ICE interval.** The raw percentiles counted the upward bias of binned
+  calibration error twice and often lay above the estimate. The interval is now
+  bias-adjusted, and `ice_bias_corrected`, `p_value_calibration`, `ice_null_mean`,
+  `delta_ice_p_value` and `delta_ice_null_mean` are returned.
+- **ERI with no violations** has no interval (it was 0 to 0); see `svr_ci_upper`.
+
+### Fixed
+- `EquiMedDataset.to_error_dicts` raises for a group that is not in the data. A
+  misspelled group used to count as zero errors, giving HAFG = 1. Labels and
+  predictions other than 0 and 1 also raise.
+- `EquiMedDataset.to_group_metrics` warns when rows with a missing group are left
+  out.
+- `EquiMedDataset.from_csv` passes every reader option (`encoding`, `dtype`, ...)
+  to pandas.
+- ICC, ECS and Cronbach's alpha raise for missing scores, and ICC and alpha are
+  "Undefined" for constant scores, instead of NaN with a verdict such as "Poor".
+- `StatisticalPowerAnalysis.calculate_sample_size` accepts the documented
+  `alternative="one-sided"`.
+
 ## [1.10.0] - 2026-10-08
 
 A metric-by-metric review of the library, followed by an independent methods

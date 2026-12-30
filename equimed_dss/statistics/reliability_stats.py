@@ -32,7 +32,14 @@ class ReliabilityAnalysis:
             - 0.7 < α ≤ 0.8: Acceptable
             - α ≤ 0.7: Questionable
         """
-        data = np.array(data)
+        data = np.asarray(data, dtype=float)
+        if data.ndim != 2 or data.shape[0] < 2 or data.shape[1] < 2:
+            raise ValueError("data must be 2D with at least 2 subjects and 2 items.")
+        if not np.all(np.isfinite(data)):
+            raise ValueError(
+                "data contains missing or infinite values; drop those subjects or "
+                "impute the values before computing alpha."
+            )
         n_items = data.shape[1]
 
         # Item variances
@@ -41,6 +48,16 @@ class ReliabilityAnalysis:
         # Total score variance
         total_scores = np.sum(data, axis=1)
         total_var = np.var(total_scores, ddof=1)
+
+        if total_var == 0:
+            return {
+                "alpha": float("nan"),
+                "n_items": n_items,
+                "interpretation": {
+                    "range": "undefined",
+                    "quality": "Undefined (total scores do not vary)",
+                },
+            }
 
         # Cronbach's alpha
         alpha = (n_items / (n_items - 1)) * (1 - (np.sum(item_vars) / total_var))
