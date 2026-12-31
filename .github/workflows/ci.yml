@@ -10,7 +10,8 @@ on:
 jobs:
   test:
     name: Test on Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    # ubuntu-latest no longer offers Python 3.8 and 3.9
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
